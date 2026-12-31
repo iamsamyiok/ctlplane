@@ -41,7 +41,8 @@ CAPABILITIES = [
     "auth.scopes", "security.audit_log", "tasks.parallel",
 ]
 LEASE_SECONDS = 30
-TOKEN_HEADER = "X-Freehand-Token"
+TOKEN_HEADER = "X-Ctlplane-Token"  # standard header (SPEC 4, 0.2.2)
+LEGACY_TOKEN_HEADER = "X-Freehand-Token"  # compatibility period
 VERSION_HEADER = "X-Ctlplane-Protocol-Version"
 
 
@@ -362,7 +363,8 @@ def make_handler(daemon: MockDaemon, port_holder):
             self._send_json(code, {"error": message, "code": ERROR_CODES.get(code, "E_INTERNAL")})
 
         def _tier(self):
-            presented = self.headers.get(TOKEN_HEADER)
+            presented = (self.headers.get(TOKEN_HEADER)
+                         or self.headers.get(LEGACY_TOKEN_HEADER))
             for name, value in daemon.tokens.items():
                 if presented == value:
                     return name
@@ -542,7 +544,20 @@ def make_handler(daemon: MockDaemon, port_holder):
     return Handler
 
 
-def start_mock_server(token="mock-token-0123456789abcdef", host="127.0.0.1", port=0):
+def discovery_document(daemon, port):
+    """Discovery document (SPEC 3) incl. token_header (0.2.2, SPEC 4)."""
+    now_ms = int(time.time() * 1000)
+    return {
+        "pid": _safe_pid(), "port": port, "token": daemon.tokens["admin"],
+        "tokens": dict(daemon.tokens), "token_header": TOKEN_HEADER,
+        "version": DAEMON_VERSION, "protocol_version": PROTOCOL_VERSION,
+        "started_ms": now_ms, "last_beat_ms": now_ms,
+        "lease_seconds": LEASE_SECONDS, "capabilities": list(CAPABILITIES),
+    }
+
+
+def start_mock_server(token="mock-token-0123456789abcdef", host="127.0.0.1",
+                      port=0, discovery_file=None):
     """Starts the mock server in a background thread. Returns (httpd, thread, base_url, token)."""
     daemon = MockDaemon(token)
     port_holder = [None]
@@ -551,13 +566,26 @@ def start_mock_server(token="mock-token-0123456789abcdef", host="127.0.0.1", por
     port_holder[0] = httpd.server_address[1]
     th = threading.Thread(target=httpd.serve_forever, daemon=True)
     th.start()
+    if discovery_file:
+        with open(discovery_file, "w", encoding="utf-8") as f:
+            json.dump(discovery_document(daemon, port_holder[0]), f)
+        try:
+            os.chmod(discovery_file, 0o600)
+        except OSError:
+            pass
     base_url = "http://%s:%d" % (host, port_holder[0])
     return httpd, th, base_url, token
 
 
 if __name__ == "__main__":
     import sys as _sys
-    _httpd, _th, _base, _tok = start_mock_server(port=8412)
+    import argparse as _ap
+    _args = _ap.ArgumentParser()
+    _args.add_argument("--port", type=int, default=8412)
+    _args.add_argument("--discovery-file")
+    _a = _args.parse_args()
+    _httpd, _th, _base, _tok = start_mock_server(
+        port=_a.port, discovery_file=_a.discovery_file)
     print("ctlplane mock server listening on %s (token=%s)" % (_base, _tok))
     try:
         while True:

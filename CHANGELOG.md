@@ -1,5 +1,22 @@
 # Changelog
 
+## 0.2.2 — 2027-01-01
+
+- Token header standardized (SPEC §3/§4): `X-Ctlplane-Token` is now the
+  standard header every 0.2.2 daemon MUST accept; the discovery document
+  MUST declare `"token_header"` naming the accepted header, and clients
+  MUST send the token in the declared header. Legacy implementation-defined
+  headers (e.g. `X-Freehand-Token`) remain accepted during a compatibility
+  period; clients facing a pre-0.2.2 discovery document (no
+  `token_header`) SHOULD send both the standard and the known legacy
+  header. Fixes the cross-implementation 401 observed in dual-agent
+  interop testing (learning-harness client vs freehand-rs v0.6.5 daemon).
+- Conformance: new P07 (standard header accepted) and P08
+  (`token_header` declaration consistent with actual acceptance; SKIP
+  when no discovery document is given). Mock reference server accepts
+  both headers and writes a discovery document with `token_header`
+  (`--discovery-file`).
+
 ## 0.2.1 — 2027-01-01
 
 - Parallel execution as opt-in capability `tasks.parallel` (SPEC §6.1):

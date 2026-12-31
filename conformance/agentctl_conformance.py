@@ -17,7 +17,7 @@ MUST failed.
 This file is a v0.1-compatible superset of the original agentctl_conformance.py
 (220 lines / 8.63 KB) published with ctlplane v0.1: every original check
 (P01-P06, L01-L06, L08-L10) is preserved with its original name and MUST/SHOULD
-tier, unmodified. New checks (L11, V01-V02, I01-I02, G01, A01, B01, E01, S01, C01)
+tier, unmodified. New checks (L11, V01-V02, I01-I02, G01, A01, B01, E01, S01, C01, P07-P08)
 implement SPEC.md v0.2 \u00a76, \u00a72, \u00a716-\u00a720.
 """
 import argparse
@@ -55,18 +55,26 @@ def skip(name, why):
     print("  SKIP %s -- %s" % (name, why))
 
 
+STANDARD_TOKEN_HEADER = "X-Ctlplane-Token"
+LEGACY_TOKEN_HEADER = "X-Freehand-Token"
+
+
 class Ctl:
     def __init__(self, base, token, header):
         self.base = base.rstrip("/")
         self.token = token
-        self.header = header
+        # header: one name, or a list to dual-send (SPEC 4 compatibility
+        # period: no token_header declared -> standard + known legacy)
+        self.headers = [header] if isinstance(header, str) else list(header)
+        self.header = self.headers[0]
 
     def call(self, method, path, body=None, auth=True, timeout=20, extra_headers=None):
         url = self.base + path
         data = json.dumps(body).encode() if body is not None else None
         req = urllib.request.Request(url, data=data, method=method)
         if auth and self.token:
-            req.add_header(self.header, self.token)
+            for h in self.headers:
+                req.add_header(h, self.token)
         if data is not None:
             req.add_header("Content-Type", "application/json")
         for k, v in (extra_headers or {}).items():
@@ -281,7 +289,7 @@ def run_v02_checks(c, caps, read_token=None):
         wait_terminal(c, tid, 15, states={"done", "failed"}) if tid else None
         try:
             req = urllib.request.Request(c.base + "/api/events/%s/stream?since=0" % tid)
-            req.add_header(c.header, c.token)
+            [req.add_header(h, c.token) for h in c.headers]
             with urllib.request.urlopen(req, timeout=10) as resp:
                 ctype = resp.headers.get("Content-Type", "")
                 raw = resp.read().decode("utf-8", "replace")
@@ -352,6 +360,23 @@ def run_v02_checks(c, caps, read_token=None):
         skip("C01", "tasks.parallel capability not advertised")
 
 
+def run_token_header_checks(c, declared_header):
+    """0.2.2: standard token header + token_header declaration (SPEC 4)."""
+    sc = Ctl(c.base, c.token, [STANDARD_TOKEN_HEADER])
+    code, _ = sc.jcall("GET", "/api/heartbeat")
+    rec("P07 standard token header X-Ctlplane-Token accepted", "MUST",
+        code == 200, "code=%s" % code)
+    if not declared_header:
+        skip("P08", "no token_header in discovery document "
+                    "(pre-0.2.2 daemon or --token without --token-file)")
+        return
+    dc = Ctl(c.base, c.token, [declared_header])
+    code, _ = dc.jcall("GET", "/api/heartbeat")
+    rec("P08 token_header declaration consistent (declared header accepted)",
+        "MUST", code == 200,
+        "declared=%s code=%s" % (declared_header, code))
+
+
 def main(argv=None):
     reset_results()
     ap = argparse.ArgumentParser()
@@ -359,7 +384,8 @@ def main(argv=None):
     ap.add_argument("--token")
     ap.add_argument("--token-file", help="JSON discovery document; 'token' key is read")
     ap.add_argument("--read-token", help="read-tier token for S01 (or tokens.read in token-file)")
-    ap.add_argument("--header", default="X-Freehand-Token")
+    ap.add_argument("--header", help="token header name; default: token_header "
+                    "from --token-file, else dual-send standard+legacy")
     ap.add_argument("--with-shutdown", action="store_true",
                      help="run the destructive shutdown check (kills the daemon)")
     ap.add_argument("--json-report")
@@ -367,14 +393,21 @@ def main(argv=None):
 
     token = args.token
     read_token = args.read_token
+    declared_header = None
     if args.token_file:
         with open(args.token_file, encoding="utf-8") as f:
             doc = json.load(f)
-            token = token or doc.get("token")
-            read_token = read_token or (doc.get("tokens") or {}).get("read")
-
-    c = Ctl(args.base_url, token, args.header)
-    print("== ctlplane conformance v0.2 (v0.1-compatible) ==\n  base=%s header=%s\n" % (c.base, c.header))
+        token = token or doc.get("token")
+        read_token = read_token or (doc.get("tokens") or {}).get("read")
+        declared_header = doc.get("token_header")
+    if args.header:
+        headers = [args.header]
+    elif declared_header:
+        headers = [declared_header]
+    else:
+        headers = [STANDARD_TOKEN_HEADER, LEGACY_TOKEN_HEADER]
+    c = Ctl(args.base_url, token, headers)
+    print("== ctlplane conformance v0.2 (v0.1-compatible) ==\n  base=%s headers=%s\n" % (c.base, ",".join(c.headers)))
 
     code, hb = c.jcall("GET", "/api/heartbeat")
     caps = hb.get("capabilities") if isinstance(hb, dict) else None
@@ -382,6 +415,7 @@ def main(argv=None):
     run_v01_checks(c, hb, caps)
     run_v01_loop_checks(c, caps)
     run_v02_checks(c, caps, read_token=read_token)
+    run_token_header_checks(c, declared_header)
 
     if args.with_shutdown:
         port = hb.get("port") if isinstance(hb, dict) else None
