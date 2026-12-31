@@ -38,7 +38,7 @@ CAPABILITIES = [
     # v0.2
     "capabilities.negotiate", "idempotency.key", "tasks.groups",
     "artifacts.declare", "budgets.quota", "heartbeat.lease", "events.sse",
-    "auth.scopes", "security.audit_log",
+    "auth.scopes", "security.audit_log", "tasks.parallel",
 ]
 LEASE_SECONDS = 30
 TOKEN_HEADER = "X-Freehand-Token"
@@ -138,9 +138,18 @@ def _now_ms():
     return int(time.time() * 1000)
 
 
+MAX_CONCURRENCY = 3
+
+
 class MockDaemon:
     def __init__(self, token):
         self.token = token
+        # three-tier tokens (SPEC 4.1): admin == legacy token
+        self.tokens = {"read": token + "-read",
+                       "submit": token + "-submit",
+                       "admin": token}
+        self.max_concurrency = MAX_CONCURRENCY
+        self._slots = threading.Semaphore(MAX_CONCURRENCY)
         self.tasks = {}
         self.order = []
         self.lock = threading.Lock()
@@ -186,7 +195,19 @@ class MockDaemon:
         return 200, resp
 
     def _run(self, rec: TaskRecord):
+        self._slots.acquire()       # parallel up to max_concurrency
+        try:
+            self._run_locked(rec)
+        finally:
+            self._slots.release()
+
+    def _run_locked(self, rec: TaskRecord):
         with rec.lock:
+            if rec.cancel_event.is_set():
+                rec.state = "cancelled"
+                rec.terminal = True
+                rec.add_event("task_end", {"final_state": "cancelled"})
+                return
             rec.state = "running"
             rec.started_ms = _now_ms()
         rec.add_event("llm_try", {"attempt": 1, "provider": "mock"})
@@ -313,6 +334,11 @@ class MockDaemon:
             "current_task": next((t for t in self.order if self.tasks[t].state == "running"), None),
             "reconciled_at_startup": {"queued": 0, "running": 0},
             "lease_seconds": LEASE_SECONDS,
+            "max_concurrency": self.max_concurrency,
+            "running_count": sum(1 for t in self.order
+                                 if self.tasks[t].state == "running"),
+            "current_tasks": [t for t in self.order
+                              if self.tasks[t].state == "running"],
             "capabilities": list(CAPABILITIES),
         }
 
@@ -335,8 +361,18 @@ def make_handler(daemon: MockDaemon, port_holder):
         def _send_error(self, code, message):
             self._send_json(code, {"error": message, "code": ERROR_CODES.get(code, "E_INTERNAL")})
 
+        def _tier(self):
+            presented = self.headers.get(TOKEN_HEADER)
+            for name, value in daemon.tokens.items():
+                if presented == value:
+                    return name
+            return None
+
         def _auth_ok(self):
-            return self.headers.get(TOKEN_HEADER) == daemon.token
+            return self._tier() is not None
+
+        def _forbidden(self):
+            self._send_error(403, "token tier lacks required scope")
 
         def _check_version_header(self):
             v = self.headers.get(VERSION_HEADER)
@@ -449,6 +485,9 @@ def make_handler(daemon: MockDaemon, port_holder):
                 if not self._auth_ok():
                     self._send_error(401, "missing or invalid token")
                     return
+                if self._tier() != "admin":
+                    self._forbidden()
+                    return
                 self._send_json(200, {"ok": True})
                 daemon.shutting_down = True
                 srv = self.server
@@ -468,6 +507,9 @@ def make_handler(daemon: MockDaemon, port_holder):
                 return
 
             if path == "/api/task":
+                if self._tier() == "read":
+                    self._forbidden()
+                    return
                 body = self._read_body()
                 if body is None:
                     self._send_error(400, "invalid JSON body")
@@ -485,6 +527,9 @@ def make_handler(daemon: MockDaemon, port_holder):
                 self._send_error(401, "missing or invalid token")
                 return
             if path.startswith("/api/task/"):
+                if self._tier() == "read":
+                    self._forbidden()
+                    return
                 task_id = path[len("/api/task/"):]
                 st = daemon.cancel(task_id)
                 if st is None:

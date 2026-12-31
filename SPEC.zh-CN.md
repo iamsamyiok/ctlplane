@@ -39,7 +39,7 @@ CTL Plane（ctlplane）是本地 Agent 守护进程（daemon，长驻进程，�
 
 | 术语 | 含义 |
 |---|---|
-| 守护进程 Daemon | 接收并串行执行任务的长驻进程 |
+| 守护进程 Daemon | 接收并执行任务的长驻进程（默认串行，见 §6.1） |
 | 客户端 Client | 驱动守护进程的任意进程（CLI `ctl`、其他 agent、Web GUI 适配器）|
 | 任务 Task | 一个工作单元：prompt + 可选执行约束 |
 | 会话 Session | （可选）多个任务可共享的具名对话上下文 |
@@ -109,6 +109,11 @@ CTL Plane（ctlplane）是本地 Agent 守护进程（daemon，长驻进程，�
 - 头名由实现自定（参考实现：`X-Freehand-Token`）。
 - 无效/缺失 token **必须**返回 `401 {"error": "…"}`。
 - token **应当**每次启动重新生成，熵 ≥ 96 bit。
+- （0.2 可选，能力 `auth.scopes`）三档 token：`read` 只读
+  （`task.read`/`events.read`）、`submit` 派活+取消自己任务、
+  `admin` 全部含 `shutdown`；每启动各自再生，发现文档
+  `tokens:{read,submit,admin}` 发布（旧 `token` 字段=admin 档），
+  文件权限收紧（0600）；越权返回 `403 E_FORBIDDEN`。
 
 ## 5. 端点
 
@@ -148,7 +153,12 @@ CTL Plane（ctlplane）是本地 Agent 守护进程（daemon，长驻进程，�
 
 - `task_id` 在一次守护进程运行内必须唯一。
 - 校验失败（空 prompt、workdir 不存在、session_id 非法）**必须** `400`。
-- v0.1 任务**串行**执行（同一时刻至多一个 `running`）。
+- 默认**串行**执行（同一时刻至多一个 `running`，v0.1 语义）。
+  （0.2 additive 修订）守护进程可并行执行至配置上限，此时**必须**
+  广告能力 `tasks.parallel` 并在心跳报 `max_concurrency>=2`
+  （及 `running_count`/`current_tasks`）；`queue_pos` 为提交时
+  非终态任务中的 FIFO 序位，非等待估计；取消/预算/事件 seq
+  语义不变。一致性检查 C01（并行）/S01（权限档）。
 
 ### 6.2 状态机
 

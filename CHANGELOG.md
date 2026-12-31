@@ -1,5 +1,19 @@
 # Changelog
 
+## 0.2.1 — 2027-01-01
+
+- Parallel execution as opt-in capability `tasks.parallel` (SPEC §6.1):
+  serial remains the default; a parallel daemon advertises the capability
+  and reports `max_concurrency`/`running_count`/`current_tasks` in the
+  heartbeat. `queue_pos` clarified as FIFO ordinal, not a wait estimate.
+- Three-tier token mapping for `auth.scopes` (SPEC §4.1): read / submit
+  (cancel own tasks only) / admin; discovery document gains
+  `tokens:{read,submit,admin}` (legacy `token` = admin), file mode 0600.
+- Conformance: S01 now exercises the read tier when given `--read-token`
+  or `tokens.read` in the token-file (previously always SKIP); new C01
+  verifies two tasks running simultaneously under `tasks.parallel`.
+  Mock reference server implements both (max_concurrency=3, tier tokens).
+
 ## 0.2.0 — 2026-12-31
 
 Additive-only minor release. Every 0.1.0 MUST rule, endpoint shape, terminal
