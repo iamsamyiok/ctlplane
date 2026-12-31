@@ -1,0 +1,16 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://ctlplane.dev/schemas/artifact.schema.json",
+  "title": "ctlplane artifact object (element of task_status.artifacts)",
+  "description": "SPEC.md \u00a718 (v0.2, OPTIONAL, capability artifacts.declare).",
+  "type": "object",
+  "additionalProperties": true,
+  "required": ["name", "path", "size"],
+  "properties": {
+    "name": {"type": "string", "minLength": 1, "description": "Echoes the declared relative path's basename or the full declared string, implementation-defined; MUST match one of the request's expected_artifacts entries."},
+    "path": {"type": "string", "minLength": 1, "description": "Relative path within the task's workdir."},
+    "size": {"type": "integer", "minimum": 0, "description": "Size in bytes at terminal-state time."},
+    "sha256": {"type": "string", "pattern": "^[0-9a-f]{64}$", "description": "Lower-case hex SHA-256 of the file contents. SHOULD be present; not strictly REQUIRED because some daemons may choose to skip hashing large files."},
+    "produced_ms": {"type": "integer", "minimum": 0, "description": "epoch milliseconds when the file was observed by the daemon."}
+  }
+}
