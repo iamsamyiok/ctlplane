@@ -37,7 +37,7 @@ endpoint, or a new capability string — see §21 (Extensibility and compatibili
 
 | Term               | Meaning                                                                       |
 |---------------------|--------------------------------------------------------------------------------|
-| Daemon              | The long-lived process that accepts tasks and runs them serially               |
+| Daemon              | The long-lived process that accepts tasks and runs them (serially by default; see §6.1)               |
 | Client              | Any process that drives the daemon (CLI `ctl`, another agent, a web GUI adapter) |
 | Task                | One unit of work: a prompt plus optional execution constraints                 |
 | Session             | (Optional) a named conversation that tasks may share for multi-turn context    |
@@ -132,6 +132,18 @@ A daemon MAY support scoped tokens for least-privilege clients:
   correct with no code change.
 - Scope checking is conformance-testable only against a daemon that advertises
   `auth.scopes` (check **S01**, SKIP-degrading otherwise).
+- **(0.2 additive revision, 2026-12-31)** Recommended three-tier mapping:
+  `read` = {`task.read`, `events.read`}; `submit` = read + {`task.submit`,
+  `task.cancel`}; `admin` = the full scope set (incl. `shutdown`). A daemon
+  issuing tiered tokens SHOULD regenerate each tier token at every start,
+  publish them in the discovery document as `"tokens": {"read": ...,
+  "submit": ..., "admin": ...}` (the legacy `"token"` field remains the
+  admin/full token for 0.1 clients), and keep the discovery file readable
+  only by its owner (e.g. mode `0600`). A `submit`-tier token MAY be
+  restricted to cancelling only tasks it submitted itself (ownership by
+  token identity); cancelling another client's task then returns
+  `403 E_FORBIDDEN`. Check **S01** exercises the read tier when the suite
+  is given it (`--read-token`, or `tokens.read` in `--token-file`).
 
 ## 5. Endpoints
 
@@ -191,9 +203,20 @@ request field was present):
 - `task_id` MUST be unique per daemon run and stable across restarts of the record
   (the task itself is never re-executed after a restart, §10).
 - Validation failures (empty prompt, missing workdir, bad session_id) MUST be 400.
-- Tasks run serially (one running task at a time) in 0.1 and 0.2 alike; parallel
-  execution is explicitly out of scope and is not proposed for 0.3 either (see
-  `docs/ROADMAP.md`).
+- **Concurrency (0.2 additive revision, 2026-12-31):** the default remains
+  serial execution (one running task at a time), exactly as in 0.1. A daemon
+  MAY instead run tasks in parallel up to a configured limit; if it does, it
+  MUST advertise the `tasks.parallel` capability and MUST report
+  `"max_concurrency": <int >= 2>` in `/api/heartbeat` (additive fields
+  `"running_count"` and `"current_tasks"` SHOULD accompany it;
+  `"current_task"` keeps its 0.1 meaning of one running task or null).
+  Clients MUST NOT assume parallelism when the capability is absent.
+  `queue_pos` is the task's FIFO ordinal among non-terminal tasks at submit
+  time (1 = first in line), not a wait-time estimate; with parallelism,
+  tasks whose ordinal is within `max_concurrency` may run concurrently.
+  Cancel, budget and per-task event `seq` semantics are unchanged under
+  parallelism. Check **C01** verifies two tasks running simultaneously
+  when `tasks.parallel` is advertised (SKIP-degrading otherwise).
 
 ### 6.2 State machine
 
@@ -430,12 +453,12 @@ absence from this table as an error.
 {"alive":true,"pid":12345,"port":8412,"version":"0.6.5","protocol_version":"0.2",
  "queue_len":0,"current_task":null,
  "reconciled_at_startup":{"queued":0,"running":0},
- "lease_seconds":30,
+ "lease_seconds":30,"max_concurrency":3,"running_count":0,
  "capabilities":["events.since","events.jsonl","cancel.immediate","cancel.tree-kill",
                  "sandbox.workdir","sessions","config.api","reconciliation",
                  "capabilities.negotiate","idempotency.key","tasks.groups",
                  "artifacts.declare","budgets.quota","heartbeat.lease",
-                 "events.sse","auth.scopes"]}
+                 "events.sse","auth.scopes","tasks.parallel"]}
 ```
 
 - `capabilities` is an open string set. 0.1 defines: `events.since`, `events.jsonl`,
@@ -445,7 +468,8 @@ absence from this table as an error.
   this document: `capabilities.negotiate` (the daemon's capability list itself is
   complete and versioned -- see §13.1), `idempotency.key` (§16), `tasks.groups` (§17),
   `artifacts.declare` (§18), `budgets.quota` (§9), `heartbeat.lease` (§19),
-  `events.sse` (§7.3), `auth.scopes` (§4.1), `security.audit_log` (§15).
+  `events.sse` (§7.3), `auth.scopes` (§4.1), `security.audit_log` (§15),
+  and (additive revision) `tasks.parallel` (§6.1).
 - `lease_seconds` is additive and OPTIONAL (§19).
 - Clients MUST tolerate unknown capabilities and missing capabilities (unchanged from
   0.1 -- this single rule is what makes every capability-gated 0.2 addition safe to
@@ -580,7 +604,7 @@ does **not** block a profile; a `FAIL` does).
 |------------|---------------------------------------------------------------------------------------------------|
 | `core`       | All 0.1 MUST checks: P01-P06, L01-L06, L10 (heartbeat/auth/404s, submit/poll/events/cancel/budget/list) |
 | `standard`   | `core`, plus: V01-V02 (version header), the error-code table §12.1 present when any 0.2 capability is advertised, and L11 (0.1-shaped submission still accepted unmodified) |
-| `full`       | `standard`, plus every capability-gated 0.2 check whose capability the daemon advertises: I01/I02, G01, A01, B01, E01, S01 |
+| `full`       | `standard`, plus every capability-gated 0.2 check whose capability the daemon advertises: I01/I02, G01, A01, B01, E01, S01, C01 |
 
 A daemon declares no profile for itself in-band in 0.2 (that is left to documentation
 and `conformance --json-report`); a future MINOR may add a `"profile"` field to the

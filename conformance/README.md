@@ -139,11 +139,14 @@ always succeeds.
   points at this as a workdir-aware follow-up; it is not implemented as a
   numbered P/L/A check in this pass because doing so convincingly requires
   deciding a temp-directory convention this spec does not yet mandate.
-- **S01 (token scopes)** needs a second, deliberately under-scoped token
-  that only the *target* daemon can mint (the client side of this suite only
-  ever holds one token). This is inherently something only an implementation
-  can self-test with its own token-issuing code, not something a
-  generic external conformance client can manufacture.
+- **S01 (token scopes)** needs the read-tier token that only the *target*
+  daemon can mint. Since the additive revision it is obtainable generically
+  from the discovery document (`tokens.read`, passed via `--token-file`) or
+  `--read-token`; without either it still SKIP-degrades. **C01
+  (tasks.parallel)** similarly runs only when the daemon advertises the
+  capability. (The run log above predates both checks; against the updated
+  mock the summary is MUST pass=22 fail=0 warn=2 skip=2 — A01 and the
+  opt-in L09 — with S01 and C01 passing.)
 - **True asynchronous SSE push** against a long-running task, and **real
   token/cost metering fidelity** for `budgets.quota`, are called out as
   "待测 / pending" directly in `SPEC.md` §7.3 and §9 — the offline mock can

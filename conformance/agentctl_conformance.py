@@ -17,7 +17,7 @@ MUST failed.
 This file is a v0.1-compatible superset of the original agentctl_conformance.py
 (220 lines / 8.63 KB) published with ctlplane v0.1: every original check
 (P01-P06, L01-L06, L08-L10) is preserved with its original name and MUST/SHOULD
-tier, unmodified. New checks (L11, V01-V02, I01-I02, G01, A01, B01, E01, S01)
+tier, unmodified. New checks (L11, V01-V02, I01-I02, G01, A01, B01, E01, S01, C01)
 implement SPEC.md v0.2 \u00a76, \u00a72, \u00a716-\u00a720.
 """
 import argparse
@@ -210,7 +210,7 @@ def run_v01_loop_checks(c, caps):
     return tid
 
 
-def run_v02_checks(c, caps):
+def run_v02_checks(c, caps, read_token=None):
     """New in v0.2: SPEC.md \u00a72 (versioning), \u00a76.1 (L11), \u00a716-\u00a720."""
     # V01/V02: version negotiation (SPEC.md \u00a72)
     code, hb = c.jcall("GET", "/api/heartbeat", extra_headers={"X-Ctlplane-Protocol-Version": "0.2"})
@@ -293,13 +293,63 @@ def run_v02_checks(c, caps):
     else:
         skip("E01", "events.sse capability not advertised")
 
-    # S01: scoped tokens (SPEC.md \u00a74.1) -- SKIP-degrades: this suite only has one token
+    # S01: scoped tokens (SPEC.md \u00a74.1) -- read tier must read but not
+    # submit/cancel/shutdown; needs the read token (--read-token or
+    # tokens.read in the discovery document), SKIP-degrades without it
     if isinstance(caps, list) and "auth.scopes" in caps:
-        skip("S01", "requires a second, deliberately under-scoped token issued "
-                     "out-of-band by the target daemon; not obtainable generically "
-                     "by this client-only conformance run")
+        if read_token:
+            rc = Ctl(c.base, read_token, c.header)
+            code_hb, _ = rc.jcall("GET", "/api/heartbeat")
+            code_sub, body_sub = rc.jcall("POST", "/api/task",
+                                          {"prompt": "scope check"})
+            code_del, body_del = rc.jcall("DELETE", "/api/task/whatever")
+            code_sd, body_sd = rc.jcall("POST", "/api/shutdown", {})
+            rec("S01 read-tier token: read ok, submit/cancel/shutdown 403",
+                "MUST",
+                code_hb == 200 and code_sub == 403 and code_del == 403
+                and code_sd == 403
+                and body_sub.get("code") == "E_FORBIDDEN",
+                "hb=%s submit=%s delete=%s shutdown=%s"
+                % (code_hb, code_sub, code_del, code_sd))
+        else:
+            skip("S01", "auth.scopes advertised but no read-tier token "
+                         "given (--read-token / tokens.read in token-file)")
     else:
         skip("S01", "auth.scopes capability not advertised")
+
+    # C01: parallel execution (SPEC.md \u00a76.1 tasks.parallel)
+    if isinstance(caps, list) and "tasks.parallel" in caps:
+        code, hb = c.jcall("GET", "/api/heartbeat")
+        mc = hb.get("max_concurrency")
+        if not (isinstance(mc, int) and mc >= 2):
+            rec("C01 tasks.parallel heartbeat max_concurrency>=2", "MUST",
+                False, "max_concurrency=%s" % mc)
+        else:
+            tids = []
+            for _ in range(2):
+                code, sub = c.jcall("POST", "/api/task",
+                                    {"prompt": SLEEP_PROMPT})
+                if code == 200 and sub.get("task_id"):
+                    tids.append(sub["task_id"])
+            both_running = False
+            deadline = time.time() + 90
+            while time.time() < deadline and len(tids) == 2:
+                states = [c.jcall("GET", "/api/task/%s" % t)[1].get("state")
+                          for t in tids]
+                if states == ["running", "running"]:
+                    both_running = True
+                    break
+                if all(st in ("done", "failed", "cancelled", "timeout")
+                       for st in states):
+                    break
+                time.sleep(0.5)
+            for t in tids:
+                c.call("DELETE", "/api/task/%s" % t)
+            rec("C01 two tasks running simultaneously (max_concurrency=%s)"
+                % mc, "MUST", both_running and len(tids) == 2,
+                "tids=%s" % tids)
+    else:
+        skip("C01", "tasks.parallel capability not advertised")
 
 
 def main(argv=None):
@@ -308,6 +358,7 @@ def main(argv=None):
     ap.add_argument("--base-url", required=True)
     ap.add_argument("--token")
     ap.add_argument("--token-file", help="JSON discovery document; 'token' key is read")
+    ap.add_argument("--read-token", help="read-tier token for S01 (or tokens.read in token-file)")
     ap.add_argument("--header", default="X-Freehand-Token")
     ap.add_argument("--with-shutdown", action="store_true",
                      help="run the destructive shutdown check (kills the daemon)")
@@ -315,9 +366,12 @@ def main(argv=None):
     args = ap.parse_args(argv)
 
     token = args.token
-    if not token and args.token_file:
+    read_token = args.read_token
+    if args.token_file:
         with open(args.token_file, encoding="utf-8") as f:
-            token = json.load(f).get("token")
+            doc = json.load(f)
+            token = token or doc.get("token")
+            read_token = read_token or (doc.get("tokens") or {}).get("read")
 
     c = Ctl(args.base_url, token, args.header)
     print("== ctlplane conformance v0.2 (v0.1-compatible) ==\n  base=%s header=%s\n" % (c.base, c.header))
@@ -327,7 +381,7 @@ def main(argv=None):
 
     run_v01_checks(c, hb, caps)
     run_v01_loop_checks(c, caps)
-    run_v02_checks(c, caps)
+    run_v02_checks(c, caps, read_token=read_token)
 
     if args.with_shutdown:
         port = hb.get("port") if isinstance(hb, dict) else None
