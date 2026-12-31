@@ -1,0 +1,74 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://ctlplane.dev/schemas/task_status.schema.json",
+  "title": "ctlplane Task Status (GET /api/task/{id} response)",
+  "description": "v0.1 REQUIRED fields: task_id, state, terminal. v0.2 adds task_group_id, idempotency_key, artifacts, budget_status, all OPTIONAL/additive per SPEC.md \u00a76.2.",
+  "type": "object",
+  "additionalProperties": true,
+  "required": ["task_id", "state", "terminal"],
+  "properties": {
+    "task_id": {"type": "string", "minLength": 1},
+    "state": {
+      "type": "string",
+      "enum": ["queued", "running", "done", "failed", "cancelled", "timeout"],
+      "description": "The terminal-state set is closed at exactly these 6 values in both v0.1 and v0.2 -- SPEC.md \u00a71 and \u00a721 state no new terminal value is introduced in v0.2."
+    },
+    "terminal": {"type": "boolean"},
+    "phase": {"type": "string"},
+    "turn": {"type": "integer", "minimum": 0},
+    "provider": {"type": "string"},
+    "workdir": {"type": "string"},
+    "max_seconds": {"type": "integer", "minimum": 0},
+    "deadline_ms": {"type": "integer", "minimum": 0},
+    "event_age_ms": {"type": "integer", "minimum": 0},
+    "cancel_requested": {"type": "boolean"},
+    "session_id": {"type": "string"},
+    "interrupted": {"type": "boolean"},
+    "error": {"type": "string"},
+    "exit": {
+      "type": "object",
+      "additionalProperties": true,
+      "properties": {
+        "status": {"type": "string"},
+        "reply_short": {"type": "string"},
+        "turns": {"type": "integer"},
+        "calls": {"type": "integer"},
+        "attempts": {"type": "integer"},
+        "providers": {"type": "array", "items": {"type": "string"}},
+        "budget_exceeded": {
+          "type": "object",
+          "properties": {"kind": {"type": "string", "enum": ["token", "cost"]}},
+          "required": ["kind"],
+          "additionalProperties": false,
+          "description": "(v0.2, additive) present only when a non-wall-clock budget cap was hit; SPEC.md \u00a76.2 / \u00a79."
+        }
+      }
+    },
+    "task_group_id": {
+      "type": "string",
+      "description": "(v0.2, OPTIONAL, capability tasks.groups)"
+    },
+    "idempotency_key": {
+      "type": "string",
+      "description": "(v0.2, OPTIONAL, capability idempotency.key)"
+    },
+    "artifacts": {
+      "type": "array",
+      "description": "(v0.2, OPTIONAL, capability artifacts.declare) -- see artifact.schema.json for each element's shape.",
+      "items": {"$ref": "artifact.schema.json"}
+    },
+    "budget_status": {
+      "type": "object",
+      "additionalProperties": true,
+      "description": "(v0.2, OPTIONAL, capability budgets.quota)",
+      "properties": {
+        "max_seconds": {"type": "integer", "minimum": 0},
+        "elapsed_seconds": {"type": "number", "minimum": 0},
+        "token_budget": {"type": "integer", "minimum": 0},
+        "tokens_used": {"type": "integer", "minimum": 0},
+        "cost_usd_cap": {"type": "number", "minimum": 0},
+        "cost_usd_used": {"type": "number", "minimum": 0}
+      }
+    }
+  }
+}

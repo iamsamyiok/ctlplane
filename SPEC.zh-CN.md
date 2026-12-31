@@ -1,49 +1,85 @@
 # CTL Plane — 面向本地 Agent Harness 的机器优先控制面协议
 
-版本 0.1.0 · 2026-12-30 · 状态：草案
+版本 0.2.0 · 2026-12-31 · 状态：草案 · 取代：0.1.0（纯增量，向后兼容）
+
+> **规范来源说明**：本文档是 [`SPEC.md`](SPEC.md)（英文版）的中文翻译（第 3–15 章保留 0.1 译文，0.2 新增章节已同步），用于方便中文读者
+> 理解协议设计。**英文版 `SPEC.md` 是唯一规范性（normative）来源**；中文版属于说明性
+> （informative）文本。如果两者在措辞上出现任何分歧，以英文版为准，请以 `SPEC.md` 提交
+> issue/PR 的方式修正本文件。本次翻译同步到 0.2.0；章节编号与英文版一一对应。
 
 ## 0. 摘要
 
-CTL Plane（`ctlplane`）是一份极简、机器优先的 HTTP 契约，约束两个角色：**本地 Agent
-守护进程**（长驻进程，串行执行任务）与它的**客户端**（其他 agent、脚本、GUI）。它把每
-个认真的 agent harness 迟早要做、而今天各家都临时发明一遍的"管道层"标准化：
+CTL Plane（ctlplane）是本地 Agent 守护进程（daemon，长驻进程，负责执行 agent 任务）
+与其客户端（其他 agent、脚本、GUI）之间的一份极简、机器优先的 HTTP 契约。它把每个
+认真的 agent harness 迟早都要做、而今天各家都临时发明一遍的"管道层"标准化：
 
 - 任务提交（队列位置、每任务墙钟预算、沙箱工作目录）
-- 状态轮询（显式的终态状态机）
+- 显式终态状态机的状态轮询
 - 只追加、已脱敏、单调序号的事件流
-- 即时取消（杀整棵进程树）
+- 杀整棵进程树的立即取消
 - 崩溃安全：重启后遗留任务被终结，绝不静默重跑
 - 稳定的 CLI 退出码契约 + stdout 单 JSON 规则
 
-**设计公理**：*人不会读的东西，机器必须能解析。* 人类向的输出（进度条、散文、ANSI）
+设计公理：**人不读的东西，机器必须能解析。** 面向人类的输出（进度条、散文、ANSI）
 属于 UI；控制面只说数字、枚举和 JSON。
 
-**非目标**：CTL Plane 不流式传输 LLM token，不定义工具调用层（那是
-[MCP](https://modelcontextprotocol.io) 的活），也不是远程/公网 API——它是严格的回环
-控制面。
+非目标（与 0.1 一致）：CTL Plane 不流式传输 LLM token，不定义工具调用层（那是
+[MCP](https://modelcontextprotocol.io) 的职责——完整的协议版图对比见
+[`docs/research/existing-contracts.md`](docs/research/existing-contracts.md)），
+也不是远程/公网 API——它严格是一个回环（loopback）控制面。
+
+**0.2 改了什么。** 0.1 把"单个 harness 与它自己的客户端"之间的回环控制面标准化了。
+0.2 保留 0.1 的每一条 MUST 不变（没有字段被删除、没有语义被翻转、没有状态码被挪用），
+并新增了一个 daemon 要成为*其他 agent*（而不仅是自己的 CLI）可靠对手方所需要的面：
+能力协商、幂等、任务组、artifacts 契约、墙钟之外的预算、心跳租约、事件订阅/断线续传、
+稳定的错误码分类、版本协商与弃用政策，以及具名的一致性等级（`core` / `standard` /
+`full`）。新增内容全部是可加字段、可选端点或新能力字符串——详见 §21（扩展性与兼容性审计）。
 
 ## 1. 术语
 
 | 术语 | 含义 |
 |---|---|
-| **守护进程 Daemon** | 接收任务并串行执行的长驻进程 |
-| **客户端 Client** | 驱动守护进程的任何进程（`ctl` CLI、其他 agent、Web GUI 适配器） |
-| **任务 Task** | 一条工作单元：prompt 加可选执行约束 |
-| **会话 Session** | （可选）多个任务共享的具名对话上下文 |
-| **终态** | `done`、`failed`、`cancelled`、`timeout` |
-| **发现文档** | 守护进程写下的、供客户端定位自己的小型 JSON 文件 |
+| 守护进程 Daemon | 接收并串行执行任务的长驻进程 |
+| 客户端 Client | 驱动守护进程的任意进程（CLI `ctl`、其他 agent、Web GUI 适配器）|
+| 任务 Task | 一个工作单元：prompt + 可选执行约束 |
+| 会话 Session | （可选）多个任务可共享的具名对话上下文 |
+| 终态 | `done`、`failed`、`cancelled`、`timeout`（自 0.1 起不变；0.2 不引入第五个终态，
+          任务结束原因的新信息通过可加字段携带，绝不新造一个枚举值）|
+| 发现文档 Discovery document | 守护进程写出的、供客户端定位自己的小型 JSON 文件 |
+| 幂等键 Idempotency key | *(0.2)* 客户端提供的、用于给任务提交去重的不透明字符串 |
+| 任务组 Task group | *(0.2)* 由客户端赋给 N 个独立提交任务的共享标识 |
+| Artifact | *(0.2)* 任务声明或产出的一个具名输出文件 |
+| 租约 Lease | *(0.2)* 对守护进程存活性（或某任务）的一个限时声明，客户端应通过轮询续约 |
+| Profile | *(0.2)* 本规范 MUST 规则的一个具名、可测试子集——`core`、`standard` 或 `full`（§20）|
 
-**MUST / MUST NOT / SHOULD / MAY** 按 [RFC 2119](https://www.rfc-editor.org/rfc/rfc2119)
-解释。
+关键词 MUST、MUST NOT、SHOULD、SHOULD NOT、MAY 按
+[RFC 2119](https://www.rfc-editor.org/rfc/rfc2119) 解释。
 
 ## 2. 符合性与版本
 
-- 协议版本为 `MAJOR.MINOR` 字符串（本文：`0.1`）。
-- `MINOR` 递增**只做加法**：新增可选字段、端点、事件类型。客户端必须容忍未知字段、
-  端点与事件类型。
-- `MAJOR` 递增允许破坏语义，且必须同步更新守护进程声明的版本。
-- 实现必须在心跳与发现文档中声明 `"protocol_version": "0.1"`，并可声明能力
-  （§13）。
+- 协议版本是 MAJOR.MINOR 字符串（本文档：`0.2`）。
+- MINOR 递增只做加法：新增可选字段、新增端点、新增事件类型、新增能力字符串。
+  客户端 MUST 容忍未知字段、端点、事件类型与能力。**0.2 相对 0.1 是一次 MINOR
+  递增**：任何只认识 0.1 的客户端，和任何只实现 0.1 的守护进程，在与一个从不声明
+  或从不触发 0.2 专属能力的 0.2 对端通信时，仍然是正确的。
+- MAJOR 递增可以打破语义，且 MUST 同步提升守护进程声明的版本号。
+- 实现在心跳与发现文档中声明 `"protocol_version": "0.2"`，并 MAY 声明能力（§13）。
+- **（0.2，可加）版本协商。** 客户端 MAY 在任意请求上发送头部
+  `X-Ctlplane-Protocol-Version: <MAJOR.MINOR>`（或查询参数
+  `?protocol_version=<MAJOR.MINOR>`），声明自己理解的最高协议版本。
+  - 若该头部缺失，守护进程 MUST 表现得与面对 0.1 客户端完全一致（完全向后兼容；
+    符合性检查 **V01**）。
+  - 若该头部声明的 MAJOR 版本守护进程未实现，守护进程 MUST 回复
+    `400 {"error": "...", "code": "E_VERSION_UNSUPPORTED"}`（符合性检查 **V02**）。
+  - 若该头部声明的 MINOR 版本低于守护进程自身，守护进程 SHOULD 尽力省略本应附带
+    的 0.2 专属字段（SHOULD 而非 MUST——具体降级行为由实现定义；标记为**待测**，
+    离线 mock 无法观测真实守护进程的降级保真度）。
+- **（0.2）弃用政策。** 字段或端点 MUST NOT 在同一 MAJOR 版本内被删除。被弃用的
+  字段 MUST 在引入替代品之后至少再持续一个 MINOR 版本原样发出，且 CHANGELOG
+  MUST 明确说明。截至 0.2.0，没有任何字段被弃用。
+
+> 注：第 3–15 章为 0.1 中文规范文本原文保留（0.2 对这些章节的增补见英文版
+> `SPEC.md` 对应小节，如 §4.1、§7.3、§9、§12.1）；如有分歧以英文版为准。
 
 ## 3. 传输与发现
 
@@ -254,37 +290,78 @@ queued → running → done | failed | timeout
   token 头、放行缺失 `Origin` 的同源 `GET`（浏览器 fetch 语义）、拒绝跨源 `Origin`。
 - 发现文档含 bearer token；实现**应当**存放在用户私有数据目录并在关停时删除。
 
+## 16. 幂等（0.2，可选 —— 能力 `idempotency.key`）
+
+客户端 MAY 在提交任务时附带 `idempotency_key`。声明了 `idempotency.key` 能力的
+守护进程 MUST 在收到与此前某次提交相同、尚未过期的 `idempotency_key` 时，返回该
+**既有**任务的当前状态（同一 `task_id`，当前 `state`），HTTP 200，而不是创建新
+任务。未声明该能力的守护进程 MUST 接受该字段（按可加字段的通用规则）但 MAY 忽略
+它，每次都创建新任务。详见 `SPEC.md` §16。
+
+## 17. 任务组（0.2，可选 —— 能力 `tasks.groups`）
+
+客户端 MAY 给任意数量的独立提交任务打上相同的 `task_group_id`。声明了
+`tasks.groups` 能力的守护进程 MUST 暴露 `GET /api/task-groups/{group_id}`，
+返回该组的聚合状态（计数、按状态分类、任务 ID 列表）。0.2 中任务组只是扁平的聚合
+标签，不含依赖/DAG 语义——详见 `SPEC.md` §17 与 `docs/ROADMAP.md`。
+
+## 18. Artifacts（0.2，可选 —— 能力 `artifacts.declare`）
+
+客户端 MAY 在提交时声明 `expected_artifacts`（相对路径）。声明了
+`artifacts.declare` 能力的守护进程 MUST 在任务到达终态时，把实际存在的每个
+artifact 的 `name`/`path`/`size`/`sha256`/`produced_ms` 填入状态对象的
+`artifacts` 数组。这是一份"声明与报告"契约，不是字节传输协议——详见 `SPEC.md` §18。
+
+## 19. 心跳租约（0.2，可选 —— 能力 `heartbeat.lease`）
+
+声明了 `heartbeat.lease` 能力的守护进程 MUST 在每次心跳与发现文档中包含
+`"lease_seconds": N`。这只是对*客户端*存活性假设的建议，不是带防护令牌的分布式
+租约，也不授予任何独占访问权——详见 `SPEC.md` §19。
+
+## 20. 一致性等级（Profile，0.2）
+
+| Profile | 要求 |
+|---|---|
+| `core` | 全部 0.1 MUST 检查：P01–P06、L01–L06、L10 |
+| `standard` | `core` + 版本协商（V01–V02）+ §12.1 错误码表（在声明任一 0.2 能力时出现）+ L11（纯 0.1 形态提交仍被接受） |
+| `full` | `standard` + 守护进程所声明的每一项 0.2 能力对应的检查：I01/I02、G01、A01、B01、E01、S01 |
+
+详见 `SPEC.md` §20 与 `conformance/README.md`。
+
+## 21. 扩展性与兼容性审计（0.2）
+
+0.1 的终态集合、核心端点形状、认证基线、退出码、错误体形状、取消语义、重启对账、
+能力协商机制——全部未变；0.2 的新增内容全部是可加字段、可选端点或能力字符串的新
+成员。完整的逐条审计表见 `SPEC.md` §21。
+
 ## 附录 A — 示例流程
 
-```bash
-TOKEN=$(python -c "import json;print(json.load(open('$HOME/.freehand/daemon.json'))['token'])")
-H="X-Freehand-Token: $TOKEN"
-BASE=http://127.0.0.1:8412
+见 `SPEC.md` 附录 A（命令行示例在中英文版本中完全一致，此处不重复给出以避免复制
+漂移）。
 
-curl -s -H "$H" "$BASE/api/heartbeat"
-curl -s -X POST -H "$H" -H "Content-Type: application/json" \
-  -d '{"prompt":"summarize README.md in 3 bullets","max_seconds":600}' \
-  "$BASE/api/task"
-# → {"task_id":"t-9c21-003","state":"queued","queue_pos":1,…}
+## 附录 B — 符合性测试套件
 
-curl -s -H "$H" "$BASE/api/task/t-9c21-003"           # 轮询
-curl -s -H "$H" "$BASE/api/events/t-9c21-003?since=0" # JSONL 事件
-curl -s -X DELETE -H "$H" "$BASE/api/task/t-9c21-003" # 取消
-```
-
-## 附录 B — 符合性测试
-
-`conformance/agentctl_conformance.py`（仅标准库）对运行中的守护进程执行 MUST 级检查：
-心跳模式、token 拒绝、提交/轮询形态、`since` 语义、取消延迟、预算→`timeout`，以及
-（可选开启的）关停终结检查。需要模型后端的检查会自动降级为 `SKIP` 并说明原因。
-用法见 `conformance/README.md`。
+`conformance/agentctl_conformance.py`（仅标准库）对一个运行中的守护进程执行
+MUST 级检查：0.1 的全部检查（心跳 schema、token 拒绝、提交/轮询形状、`since`
+语义、取消延迟、预算→超时），加上 0.2 新增检查（幂等、任务组、artifacts、预算、
+SSE、版本协商）。需要可用模型后端的检查会优雅降级为 SKIP 并给出原因。纯标准库
+的 mock 参考服务端（`conformance/mock_server.py`）实现了全部 0.1 与 0.2 能力，
+使整套测试可以完全离线运行——见 `conformance/README.md` 获取确切命令与最近一次
+真实运行记录。
 
 ## 附录 C — 参考实现
 
-[freehand-rs](https://github.com/iamsamyiok/freehand-rs)（Rust，单二进制）端到端实现了
-ctlplane 0.1：守护进程、ctl 客户端、每任务沙箱、即时杀树取消与重启对账。其 GUI 适配器
-演示了 §15 的 Web 建议。
+freehand-rs（Rust，单一二进制）端到端实现了 ctlplane 0.1：守护进程、`ctl`
+客户端、按任务的沙箱、立即杀树取消与对账。其 GUI 适配器演示了 §15 的 Web 建议。
+截至本文档，freehand-rs 尚未实现 §16–§19 的 0.2 能力；`docs/ROADMAP.md` 提议
+在把 0.2 任何部分提升出"草案"状态之前，由 freehand-rs 与第二个独立 harness
+（`learning-harness`）共同验证互操作性。
+
+## 附录 D — 0.2 JSON Schemas
+
+`schemas/` 目录为任务提交、任务状态、事件信封、错误体、心跳/能力文档、artifact
+对象提供了机器可校验的 JSON Schema（draft 2020-12）文档，作为本规范性文字的说明
+性配套——如有分歧，以本文档（及其英文版 `SPEC.md`）的正文为准。
 
 ---
-
-*许可证：MIT。本规范以 git 版本化；修改请走 Pull Request。*
+许可证：MIT。本规范以 git 版本化管理；如需修改请提交 Pull Request。

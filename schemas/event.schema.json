@@ -1,0 +1,30 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://ctlplane.dev/schemas/event.schema.json",
+  "title": "ctlplane event envelope (one JSONL line from GET /api/events/{id})",
+  "description": "SPEC.md \u00a77. Unchanged wire shape between v0.1 and v0.2; v0.2 adds one new, ignorable event type (artifact_ready) rather than a new envelope field.",
+  "type": "object",
+  "additionalProperties": true,
+  "required": ["seq", "ts", "type"],
+  "properties": {
+    "seq": {
+      "type": "integer",
+      "minimum": 0,
+      "description": "MUST be monotonically increasing per task starting at 0 (SPEC.md \u00a77)."
+    },
+    "ts": {
+      "type": "integer",
+      "minimum": 0,
+      "description": "epoch milliseconds"
+    },
+    "type": {
+      "type": "string",
+      "description": "Open string set. Known v0.1 types: turn_start, llm_try, llm_done, llm_error, route_switch, route_skip, tool_call, tools_done, tool_abort, gate_blocked, task_stop, task_end. Known v0.2 addition: artifact_ready. Clients MUST ignore unknown types (SPEC.md \u00a77)."
+    },
+    "data": {
+      "type": "object",
+      "additionalProperties": true,
+      "description": "Informational except where SPEC.md \u00a77.1/\u00a77.3 states otherwise."
+    }
+  }
+}

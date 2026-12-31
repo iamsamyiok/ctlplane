@@ -1,0 +1,57 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://ctlplane.dev/schemas/task_submit.schema.json",
+  "title": "ctlplane Task Submission (POST /api/task request body)",
+  "description": "Request body for POST /api/task. v0.1 fields are prompt/workdir/max_seconds/session_id. v0.2 adds idempotency_key, task_group_id, expected_artifacts and budget, all OPTIONAL and additive per SPEC.md \u00a76.1.",
+  "type": "object",
+  "additionalProperties": true,
+  "additionalPropertiesPolicy": "Per SPEC.md \u00a714 rule 1, servers and schema consumers MUST tolerate unknown fields anywhere in a ctlplane message. additionalProperties is therefore left 'true' deliberately -- this schema validates the fields it knows about and does not reject an implementation-specific or future-MINOR extension field.",
+  "required": ["prompt"],
+  "properties": {
+    "prompt": {
+      "type": "string",
+      "minLength": 1,
+      "description": "The task prompt. Non-empty. (v0.1, REQUIRED)"
+    },
+    "workdir": {
+      "type": "string",
+      "minLength": 1,
+      "description": "Absolute path; MUST exist on the daemon's filesystem. (v0.1, OPTIONAL)"
+    },
+    "max_seconds": {
+      "type": "integer",
+      "minimum": 0,
+      "description": "Wall-clock budget in seconds. 0 = unlimited. (v0.1, OPTIONAL)"
+    },
+    "session_id": {
+      "type": "string",
+      "pattern": "^[A-Za-z0-9_-]{1,80}$",
+      "description": "Reuse joins that session's context. (v0.1, OPTIONAL)"
+    },
+    "idempotency_key": {
+      "type": "string",
+      "pattern": "^[A-Za-z0-9_-]{1,200}$",
+      "description": "De-duplicates a submission; see SPEC.md \u00a716. (v0.2, OPTIONAL, capability idempotency.key)"
+    },
+    "task_group_id": {
+      "type": "string",
+      "pattern": "^[A-Za-z0-9_-]{1,80}$",
+      "description": "Groups independently-submitted tasks; see SPEC.md \u00a717. (v0.2, OPTIONAL, capability tasks.groups)"
+    },
+    "expected_artifacts": {
+      "type": "array",
+      "items": {"type": "string", "minLength": 1},
+      "description": "Relative paths the task is expected to produce; see SPEC.md \u00a718. (v0.2, OPTIONAL, capability artifacts.declare)"
+    },
+    "budget": {
+      "type": "object",
+      "additionalProperties": true,
+      "description": "Non-wall-clock budget caps; see SPEC.md \u00a79. (v0.2, OPTIONAL, capability budgets.quota)",
+      "properties": {
+        "max_seconds": {"type": "integer", "minimum": 0},
+        "token_budget": {"type": "integer", "minimum": 0},
+        "cost_usd_cap": {"type": "number", "minimum": 0}
+      }
+    }
+  }
+}

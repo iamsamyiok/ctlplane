@@ -1,0 +1,31 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://ctlplane.dev/schemas/error.schema.json",
+  "title": "ctlplane error body",
+  "description": "SPEC.md \u00a712. The 'error' string + HTTP status is the v0.1 baseline (MUST). The 'code' field is additive and SHOULD-level in v0.2 (\u00a712.1).",
+  "type": "object",
+  "additionalProperties": true,
+  "required": ["error"],
+  "properties": {
+    "error": {
+      "type": "string",
+      "minLength": 1,
+      "description": "Human-readable error message (v0.1, MUST be present; clients MUST treat a non-JSON error body as opaque instead of relying on this schema)."
+    },
+    "code": {
+      "type": "string",
+      "enum": [
+        "E_VALIDATION",
+        "E_AUTH",
+        "E_FORBIDDEN",
+        "E_NOT_FOUND",
+        "E_VERSION_UNSUPPORTED",
+        "E_UNSUPPORTED_OPERATION",
+        "E_CONFLICT",
+        "E_UNAVAILABLE",
+        "E_INTERNAL"
+      ],
+      "description": "(v0.2, SHOULD) stable machine-matchable code from SPEC.md \u00a712.1. A vendor extension code (x-<vendor>.*) MAY also appear and is outside this enum; a strict validator against this schema will flag it, which is expected -- SPEC.md \u00a712.1 says clients MUST NOT treat an unrecognized code as an error in the protocol sense, only this schema is strict for conformance-checking the 9 standard codes."
+    }
+  }
+}

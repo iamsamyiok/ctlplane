@@ -1,0 +1,47 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://ctlplane.dev/schemas/capabilities.schema.json",
+  "title": "ctlplane heartbeat / discovery capabilities document (GET /api/heartbeat)",
+  "description": "SPEC.md \u00a73 and \u00a713. REQUIRED fields unchanged from v0.1; lease_seconds, scopes and the v0.2 capability strings are additive/OPTIONAL.",
+  "type": "object",
+  "additionalProperties": true,
+  "required": ["alive", "pid", "port", "version", "protocol_version", "capabilities"],
+  "properties": {
+    "alive": {"type": "boolean"},
+    "pid": {"type": "integer"},
+    "port": {"type": "integer"},
+    "version": {"type": "string"},
+    "protocol_version": {
+      "type": "string",
+      "pattern": "^[0-9]+\\.[0-9]+$",
+      "description": "MAJOR.MINOR, e.g. '0.2' (SPEC.md \u00a72)."
+    },
+    "queue_len": {"type": "integer", "minimum": 0},
+    "current_task": {"type": ["string", "null"]},
+    "reconciled_at_startup": {
+      "type": "object",
+      "properties": {
+        "queued": {"type": "integer", "minimum": 0},
+        "running": {"type": "integer", "minimum": 0}
+      }
+    },
+    "lease_seconds": {
+      "type": "integer",
+      "minimum": 1,
+      "description": "(v0.2, OPTIONAL, capability heartbeat.lease) SPEC.md \u00a719."
+    },
+    "scopes": {
+      "type": "array",
+      "items": {
+        "type": "string",
+        "enum": ["task.submit", "task.cancel", "task.read", "events.read", "config.read", "config.write", "shutdown"]
+      },
+      "description": "(v0.2, OPTIONAL, capability auth.scopes) SPEC.md \u00a74.1."
+    },
+    "capabilities": {
+      "type": "array",
+      "items": {"type": "string"},
+      "description": "Open string set (SPEC.md \u00a713). v0.1: events.since, events.jsonl, cancel.immediate, cancel.tree-kill, sandbox.workdir, sessions, config.api, reconciliation. v0.2 adds: capabilities.negotiate, idempotency.key, tasks.groups, artifacts.declare, budgets.quota, heartbeat.lease, events.sse, auth.scopes, security.audit_log. Clients MUST tolerate unknown capabilities -- this schema does NOT use 'enum' here on purpose, to avoid rejecting a legitimate future/vendor capability string."
+    }
+  }
+}
