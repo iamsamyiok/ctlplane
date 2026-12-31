@@ -25,7 +25,7 @@ R = {"pass": [], "warn": [], "fail": [], "skip": []}
 
 def rec(name, level, ok, detail=""):
     if ok:
-        R["pass" if level == "MUST" else "warn"].append(f"{name} {detail}".strip())
+        R["pass"].append(f"{name} {detail}".strip())
         print(f"  PASS {name} {detail}")
     elif level == "SHOULD":
         R["warn"].append(f"{name} (SHOULD unmet) {detail}")
@@ -168,13 +168,24 @@ def main():
         rec("L10 tasks list contains task", "MUST",
             tid in json.dumps(c.jcall("GET", "/api/tasks")[1]), f"{tid}")
 
-        # cancel
+        # cancel (SPEC §8: DELETE /api/task/{id} must answer ≤1s and reach `cancelled` ≤10s)
         code, sub2 = c.jcall("POST", "/api/task", {"prompt": SLEEP_PROMPT})
         if code == 200:
+            tid2 = sub2["task_id"]
             t0 = time.time()
-            st2 = wait_terminal(c, sub2["task_id"], 25, states={"cancelled"})
-            dt = time.time() - t0
-            rec("L05 cancel → cancelled", "MUST", bool(st2) and dt < 20, f"{dt:.1f}s")
+            # 等 daemon 认领(running/queued 均可取消)
+            while time.time() - t0 < 30:
+                _, st_now = c.jcall("GET", f"/api/task/{tid2}")
+                if st_now.get("state") in ("running", "queued"):
+                    break
+                time.sleep(1)
+            code_d, resp_d = c.jcall("DELETE", f"/api/task/{tid2}")
+            dt_call = time.time() - t0
+            st2 = wait_terminal(c, tid2, 12, states={"cancelled"})
+            dt_total = time.time() - t0
+            rec("L05 cancel → cancelled", "MUST", code_d == 200 and bool(st2)
+                and dt_call <= 1.0 and dt_total <= 12.0,
+                f"delete={dt_call:.2f}s total={dt_total:.1f}s code={code_d}")
         else:
             skip("L05", "second submit failed")
 

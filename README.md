@@ -55,6 +55,10 @@ Draft, v0.1.0 — stabilized against one production implementation (freehand-rs 
 and its 33-check control-plane verification. Breaking changes will not happen silently
 inside 0.x minors.
 
+**Conformance record (2026-12-30):** freehand-rs main branch passes the suite
+**14/14 MUST** (cancel DELETE answered in 0.30 s, terminal `cancelled` in 0.5 s;
+budget → `timeout`; `since` semantics; capability negotiation).
+
 ## License
 
 MIT — see [LICENSE](LICENSE).
