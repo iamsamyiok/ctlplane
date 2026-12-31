@@ -27,7 +27,8 @@ def call(base, token, header, method, path, body=None, timeout=20):
     data = json.dumps(body).encode() if body is not None else None
     req = urllib.request.Request(url, data=data, method=method)
     if token:
-        req.add_header(header, token)
+        for h in ([header] if isinstance(header, str) else header):
+            req.add_header(h, token)
     if data is not None:
         req.add_header("Content-Type", "application/json")
     try:
@@ -45,7 +46,8 @@ def main(argv=None):
     ap.add_argument("--base-url")
     ap.add_argument("--token")
     ap.add_argument("--token-file")
-    ap.add_argument("--header", default="X-Freehand-Token")
+    ap.add_argument("--header", help="default: token_header from --token-file, "
+                    "else dual-send standard+legacy (SPEC 4)")
     ap.add_argument("--use-mock", action="store_true",
                      help="start the bundled mock server in-process instead of "
                           "connecting to --base-url")
@@ -62,14 +64,21 @@ def main(argv=None):
         sys.path.insert(0, "conformance")
         mock = importlib.import_module("mock_server")
         mock_httpd, _th, base_url, token = mock.start_mock_server()
-        header = "X-Freehand-Token"
+        header = mock.TOKEN_HEADER
         print("[using in-process mock server at %s]" % base_url)
     else:
         base_url = args.base_url
         header = args.header
         token = args.token
-        if not token and args.token_file:
-            token = json.load(open(args.token_file, encoding="utf-8")).get("token")
+        if args.token_file:
+            with open(args.token_file, encoding="utf-8") as f:
+                doc = json.load(f)
+            token = token or doc.get("token")
+            header = header or doc.get("token_header")
+            if not base_url and doc.get("port"):
+                base_url = "http://127.0.0.1:%d" % doc["port"]
+        if not header:
+            header = ["X-Ctlplane-Token", "X-Freehand-Token"]
         if not base_url or not token:
             print("need --base-url and --token/--token-file, or --use-mock", file=sys.stderr)
             return 4

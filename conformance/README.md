@@ -10,19 +10,20 @@ python conformance/agentctl_conformance.py \
   --base-url http://127.0.0.1:8412 \
   --token-file ~/.freehand/daemon.json
 
-# explicit token + custom header name
+# explicit token (standard header X-Ctlplane-Token; --header overrides,
+# --token-file reads token_header from the discovery document, SPEC §4)
 python conformance/agentctl_conformance.py \
   --base-url http://127.0.0.1:9000 \
-  --token "$TOKEN" --header X-My-Token
+  --token "$TOKEN"
 
 # include the destructive shutdown check (kills the daemon at the end)
 python conformance/agentctl_conformance.py --base-url ... --token-file ... --with-shutdown
 
 # run fully offline against the bundled mock reference server (no real daemon, no model backend)
-python conformance/mock_server.py &                 # listens on :8412 with a fixed demo token
+python conformance/mock_server.py --discovery-file /tmp/mock-daemon.json &  # :8412, demo token
 python conformance/agentctl_conformance.py \
   --base-url http://127.0.0.1:8412 \
-  --token mock-token-0123456789abcdef \
+  --token-file /tmp/mock-daemon.json \
   --with-shutdown --json-report /tmp/ctlplane-report.json
 ```
 
@@ -39,6 +40,7 @@ python conformance/agentctl_conformance.py \
 | `B*`   | Budgets beyond wall-clock (`SPEC.md` §9)                                                              | v0.2 |
 | `E*`   | Event subscription via SSE (`SPEC.md` §7.3)                                                           | v0.2 |
 | `S*`   | Token scopes (`SPEC.md` §4.1)                                                                         | v0.2 |
+| `P07-P08` | Standard token header + `token_header` declaration (`SPEC.md` §4)                                  | v0.2.2 |
 | PASS / WARN / SKIP / FAIL | MUST failures exit code 1; SHOULD shortfalls are WARN; unavailable loop checks SKIP with a reason | — |
 
 Loop tasks used by the suite are tiny (a `sleep N` shell-style command for

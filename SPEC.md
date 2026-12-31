@@ -102,6 +102,10 @@ described in [RFC 2119](https://www.rfc-editor.org/rfc/rfc2119).
 }
 ```
 
+- **(0.2.2, additive)** `"token_header": "X-Ctlplane-Token"` — the HTTP
+  header name clients MUST use to present the token (see §4). Daemons
+  conforming to 0.2.2 MUST write this key; its value is the header the
+  daemon actually accepts. Clients MUST read it when present.
 - **(0.2, additive, OPTIONAL)** `"lease_seconds": 30` — see §19.
 - **(0.2, additive, OPTIONAL)** `"scopes": ["task.submit", "task.cancel", "events.read"]`
   — see §4.1.
@@ -111,8 +115,26 @@ described in [RFC 2119](https://www.rfc-editor.org/rfc/rfc2119).
 ## 4. Authentication
 
 - Every API request MUST present the token from the discovery document.
-- The header name is implementation-defined (reference implementation:
+- **(0.2.2)** The standard token header is `X-Ctlplane-Token`. A daemon
+  conforming to 0.2.2 MUST accept the token presented in
+  `X-Ctlplane-Token` (conformance check **P07**). This fixes a defect in
+  0.1/0.2.0/0.2.1, where the header name was implementation-defined and
+  undiscoverable, so a conforming client of one implementation could not
+  authenticate to another (observed 2027-01-01: a client sending only
+  `X-Ctlplane-Token` received `401` from a daemon accepting only
   `X-Freehand-Token`).
+- **(0.2.2)** The discovery document MUST declare `"token_header"` naming
+  the header the daemon accepts (conformance check **P08**); for a
+  0.2.2 daemon this SHOULD be `X-Ctlplane-Token`. A client MUST send the
+  token in the declared `token_header` when the discovery document
+  provides one.
+- **Compatibility period:** a daemon MAY additionally accept its legacy
+  implementation-defined header (reference implementation:
+  `X-Freehand-Token`) alongside the standard header, and SHOULD do so
+  while 0.1/0.2.0/0.2.1 clients remain in use. When the discovery
+  document has no `token_header` (pre-0.2.2 daemon), a client SHOULD
+  send the token in both `X-Ctlplane-Token` and the known legacy header
+  `X-Freehand-Token`, so it can reach pre-0.2.2 daemons.
 - Requests without a valid token MUST be answered `401 {"error": "...", "code":
   "E_AUTH"}` (conformance check **P04**; the `code` field is new in 0.2, see §12).
 - The token SHOULD be regenerated at every daemon start and SHOULD have ≥ 96 bits of
@@ -603,7 +625,7 @@ does **not** block a profile; a `FAIL` does).
 | Profile    | Requires                                                                                       |
 |------------|---------------------------------------------------------------------------------------------------|
 | `core`       | All 0.1 MUST checks: P01-P06, L01-L06, L10 (heartbeat/auth/404s, submit/poll/events/cancel/budget/list) |
-| `standard`   | `core`, plus: V01-V02 (version header), the error-code table §12.1 present when any 0.2 capability is advertised, and L11 (0.1-shaped submission still accepted unmodified) |
+| `standard`   | `core`, plus: V01-V02 (version header), P07-P08 (0.2.2 standard token header + `token_header` declaration, §4), the error-code table §12.1 present when any 0.2 capability is advertised, and L11 (0.1-shaped submission still accepted unmodified) |
 | `full`       | `standard`, plus every capability-gated 0.2 check whose capability the daemon advertises: I01/I02, G01, A01, B01, E01, S01, C01 |
 
 A daemon declares no profile for itself in-band in 0.2 (that is left to documentation
@@ -636,7 +658,7 @@ unmodified and adds new checks alongside it (see `conformance/README.md`).
 
 ```bash
 TOKEN=$(python -c "import json;print(json.load(open('$HOME/.freehand/daemon.json'))['token'])")
-H="X-Freehand-Token: $TOKEN"
+H="X-Ctlplane-Token: $TOKEN"
 BASE=http://127.0.0.1:8412
 
 curl -s -H "$H" "$BASE/api/heartbeat"
